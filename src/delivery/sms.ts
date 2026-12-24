@@ -2,11 +2,13 @@ const twilio = require('twilio');
 import config from '../config/index';
 import { logger } from '../logger';
 
-// Initialize Twilio client (singleton)
-const twilioClient = twilio(
-    config.twilio.accountSid,
-    config.twilio.authToken
-);
+let twilioClient;
+
+// WHY: twilio() throws without credentials, which must fail a single delivery and not the service startup
+function getTwilioClient() {
+    twilioClient ??= twilio(config.twilio.accountSid, config.twilio.authToken);
+    return twilioClient;
+}
 
 export interface SmsDeliveryResult {
     success: boolean;
@@ -28,7 +30,7 @@ export async function sendAlertSms({
     message: string;
 }): Promise<SmsDeliveryResult> {
     try {
-        const response = await twilioClient.messages.create({
+        const response = await getTwilioClient().messages.create({
             body: message,
             messagingServiceSid: config.twilio.messagingServiceSid,
             to: to,

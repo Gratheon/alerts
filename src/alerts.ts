@@ -13,6 +13,8 @@ import {resolvers} from './resolvers';
 import {checkStorageHealth, initStorage} from "./storage";
 import {registerSchema} from "./schema-registry";
 import {logger, fastifyLogger} from './logger'
+import {startAlertScheduler} from './scheduler';
+import {startTelegramBot} from './telegramBot';
 
 function fastifyAppClosePlugin(app) {
     return {
@@ -202,6 +204,9 @@ async function startApolloServer(app, typeDefs, resolvers) {
 
         await app.listen({port: 4560, host: '0.0.0.0'});
         logger.info(`🔔 alerts service is ready at http://localhost:4560${path}`);
+
+        process.once('SIGTERM', startAlertScheduler());
+        process.once('SIGTERM', startTelegramBot());
     } catch (e) {
         console.error(e);
     }

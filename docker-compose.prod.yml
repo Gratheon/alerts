@@ -9,6 +9,9 @@ services:
       - 4560:4560
     environment:
       - ENV_ID=prod
+      - TELEGRAM_POLLING_ENABLED=true
+      - SWARM_API_URL=http://127.0.0.1:8100
+      - TELEMETRY_API_URL=http://127.0.0.1:8600
       - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-http://127.0.0.1:4318}
       - OTEL_SERVICE_NAME=alerts
       - OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=prod,service.namespace=gratheon

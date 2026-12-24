@@ -24,9 +24,18 @@ type AlertChannel {
 	phoneNumber: String
 	email: String
 	telegramUsername: String
+	"""Alerts can be delivered to Telegram only after the user has linked a chat"""
+	telegramLinked: Boolean
 	timeStart: String
 	timeEnd: String
+	"""IANA time zone of timeStart and timeEnd, e.g. Europe/Tallinn. Server time zone if null"""
+	timezone: String
 	enabled: Boolean
+}
+
+type TelegramLink {
+	url: String!
+	expiresAt: DateTime!
 }
 
 type AlertRule {
@@ -49,6 +58,8 @@ input AlertChannelInput {
 	telegramUsername: String
 	timeStart: String
 	timeEnd: String
+	"""IANA time zone of timeStart and timeEnd, e.g. Europe/Tallinn. The saved one is kept if omitted"""
+	timezone: String
 	enabled: Boolean
 }
 
@@ -64,6 +75,8 @@ input AlertRuleInput {
 
 type Mutation {
 	setAlertChannel(config: AlertChannelInput!): AlertChannel
+	"""One-time link to the Telegram bot. Opening it links the chat of the user"""
+	createTelegramLink: TelegramLink
 	deleteAlertChannel(channelType: String!): Boolean
 	createAlertRule(rule: AlertRuleInput!): AlertRule
 	updateAlertRule(id: ID!, rule: AlertRuleInput!): AlertRule

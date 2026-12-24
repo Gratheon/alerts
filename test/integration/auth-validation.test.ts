@@ -77,4 +77,21 @@ describe("GraphQL auth and validation integration", () => {
       ])
     );
   });
+
+  it("saves the time zone and keeps it when an old client does not send it", async () => {
+    const save = (config) =>
+      graphQLRequest(
+        `mutation($config: AlertChannelInput!) {
+          setAlertChannel(config: $config) { timeStart timeEnd timezone }
+        }`,
+        { config: { channelType: "EMAIL", email: "alerts@example.com", timeStart: "22:00", timeEnd: "06:00", ...config } },
+        { "internal-userid": "2" }
+      );
+    const expected = { timeStart: "22:00", timeEnd: "06:00" };
+
+    expect((await save({})).data.setAlertChannel).toEqual({ ...expected, timezone: null });
+    expect((await save({ timezone: "Europe/Tallinn" })).data.setAlertChannel).toEqual({ ...expected, timezone: "Europe/Tallinn" });
+    expect((await save({})).data.setAlertChannel).toEqual({ ...expected, timezone: "Europe/Tallinn" });
+    expect((await save({ timezone: "Mars/Olympus" })).errors[0].message).toContain("Unknown time zone");
+  });
 });

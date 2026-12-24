@@ -34,13 +34,25 @@ export const alertDeliveryLogModel = {
     `);
   },
 
-  async getFailedDeliveries(maxRetries = 3) {
+  /**
+   * Postponed deliveries, and failed ones after a growing pause (5, 10, 20 minutes).
+   * Alerts older than a day are no longer worth sending.
+   */
+  async getDueDeliveries(maxRetries = 3) {
     return await storage().query(sql`
-      SELECT alert_id, user_id, channel_type, error_message, retry_count
+      SELECT alert_id, user_id, channel_type
       FROM alert_delivery_log
-      WHERE delivery_status='failed' AND retry_count < ${maxRetries}
-      ORDER BY created_at DESC
-      LIMIT 100
+      WHERE created_at > NOW() - INTERVAL '24 hours'
+        AND (
+          delivery_status='pending'
+          OR (
+            delivery_status='failed'
+            AND retry_count < ${maxRetries}
+            AND updated_at <= NOW() - INTERVAL '5 minutes' * POWER(2, retry_count)
+          )
+        )
+      ORDER BY created_at ASC
+      LIMIT 500
     `);
   }
 };

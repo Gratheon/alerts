@@ -9,24 +9,46 @@ function getBotToken(): string {
     return config.telegram.botToken;
 }
 
-async function sendTelegramMessage(chatId: number | string, message: string) {
-    const token = getBotToken();
-    const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({
-            chat_id: chatId,
-            text: message,
-        }),
-    });
-
-    const payload = await response.json() as any;
-    if (!response.ok || !payload.ok) {
-        const reason = payload?.description || `Telegram API returned HTTP ${response.status}`;
-        throw new Error(reason);
+export class TelegramApiError extends Error {
+    constructor(message: string, readonly status: number) {
+        super(message);
     }
+}
 
-    return payload.result;
+export async function callTelegram(method: string, params: object, stop?: AbortSignal, timeoutMs = 30000): Promise<any> {
+    const token = getBotToken();
+    const request = new AbortController();
+    const abort = () => request.abort();
+    const timer = setTimeout(abort, timeoutMs);
+    stop?.addEventListener('abort', abort, { once: true });
+    if (stop?.aborted) abort();
+
+    try {
+        const response = await fetch(`${config.telegramApiUrl}/bot${token}/${method}`, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(params),
+            signal: request.signal,
+        });
+
+        const payload = await response.json() as any;
+        if (!response.ok || !payload.ok) {
+            const reason = payload?.description || `Telegram API returned HTTP ${response.status}`;
+            throw new TelegramApiError(reason, response.status);
+        }
+        return payload.result;
+    } catch (error: any) {
+        if (error instanceof TelegramApiError) throw error;
+        // SECURITY: network errors contain the request URL, and the token is a part of it
+        throw new Error(String(error.message || error).split(token).join('<token>'));
+    } finally {
+        clearTimeout(timer);
+        stop?.removeEventListener('abort', abort);
+    }
+}
+
+function sendTelegramMessage(chatId: number | string, message: string) {
+    return callTelegram('sendMessage', { chat_id: chatId, text: message });
 }
 
 export interface TelegramDeliveryResult {

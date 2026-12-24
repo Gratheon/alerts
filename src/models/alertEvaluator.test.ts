@@ -24,7 +24,7 @@ jest.mock("./alertChannel", () => ({
 jest.mock("./alertDeliveryLog", () => ({
   alertDeliveryLogModel: {
     logDeliveryAttempt: jest.fn(),
-    getFailedDeliveries: jest.fn(),
+    getDueDeliveries: jest.fn(),
     updateDeliveryStatus: jest.fn(),
   },
 }));
@@ -92,6 +92,31 @@ describe("alertEvaluator", () => {
       jest.setSystemTime(new Date("2026-03-03T08:59:00"));
       expect(await alertEvaluator.shouldSendAlert(1, "EMAIL")).toBe(false);
     });
+
+    it.each([
+      // Tallinn is UTC+2 in winter and UTC+3 in summer
+      ["Europe/Tallinn", "09:00", "22:00", "2026-01-15T06:59:00Z", false],
+      ["Europe/Tallinn", "09:00", "22:00", "2026-01-15T07:00:00Z", true],
+      ["Europe/Tallinn", "09:00", "22:00", "2026-01-15T20:00:00Z", false],
+      ["Europe/Tallinn", "09:00", "22:00", "2026-07-15T06:00:00Z", true],
+      ["Europe/Tallinn", "09:00", "22:00", "2026-07-15T19:00:00Z", false],
+      ["Asia/Kolkata", "09:00", "22:00", "2026-01-15T03:29:00Z", false],
+      ["Asia/Kolkata", "09:00", "22:00", "2026-01-15T03:30:00Z", true],
+      // Overnight windows
+      ["UTC", "22:00", "06:00", "2026-01-15T21:59:00Z", false],
+      ["UTC", "22:00", "06:00", "2026-01-15T22:00:00Z", true],
+      ["UTC", "22:00", "06:00", "2026-01-15T00:00:00Z", true],
+      ["UTC", "22:00", "06:00", "2026-01-15T05:59:00Z", true],
+      ["UTC", "22:00", "06:00", "2026-01-15T06:00:00Z", false],
+      ["UTC", "22:00", "00:00", "2026-01-15T23:59:00Z", true],
+      ["UTC", "22:00", "00:00", "2026-01-15T00:00:00Z", false],
+      ["Europe/Tallinn", "22:00", "06:00", "2026-01-15T20:00:00Z", true],
+      ["Europe/Tallinn", "22:00", "06:00", "2026-01-15T04:00:00Z", false],
+    ])("in %s with window %s-%s at %s returns %s", async (timezone, time_start, time_end, now, expected) => {
+      (alertChannelModel.getConfig as jest.Mock).mockResolvedValue({ enabled: true, time_start, time_end, timezone });
+      jest.setSystemTime(new Date(now));
+      expect(await alertEvaluator.shouldSendAlert(1, "EMAIL")).toBe(expected);
+    });
   });
 
   describe("createAndDeliverAlert", () => {
@@ -146,7 +171,7 @@ describe("alertEvaluator", () => {
       expect(alertModel.markAsDelivered).toHaveBeenCalledWith(42);
     });
 
-    it("skips delivery when outside time window", async () => {
+    it("postpones delivery when outside time window", async () => {
       (alertModel.createAlert as jest.Mock).mockResolvedValue(77);
       (alertChannelModel.getAll as jest.Mock).mockResolvedValue([
         { channel_type: "EMAIL", enabled: true, email: "bee@example.com" },
@@ -163,14 +188,14 @@ describe("alertEvaluator", () => {
       );
 
       expect(sendAlertEmail).not.toHaveBeenCalled();
-      expect(alertDeliveryLogModel.logDeliveryAttempt).not.toHaveBeenCalled();
-      expect(alertModel.markAsDelivered).toHaveBeenCalledWith(77);
+      expect(alertDeliveryLogModel.logDeliveryAttempt).toHaveBeenCalledWith(77, 1, "EMAIL", "pending");
+      expect(alertModel.markAsDelivered).not.toHaveBeenCalled();
     });
   });
 
   describe("retryFailedDeliveries", () => {
     it("retries failed email deliveries and updates status on success", async () => {
-      (alertDeliveryLogModel.getFailedDeliveries as jest.Mock).mockResolvedValue(
+      (alertDeliveryLogModel.getDueDeliveries as jest.Mock).mockResolvedValue(
         [{ alert_id: 9, user_id: 3, channel_type: "EMAIL", retry_count: 0 }]
       );
       mockStorageQuery.mockResolvedValueOnce([
@@ -180,6 +205,7 @@ describe("alertEvaluator", () => {
         },
       ]);
       (alertChannelModel.getConfig as jest.Mock).mockResolvedValue({
+        channel_type: "EMAIL",
         enabled: true,
         email: "retry@example.com",
       });

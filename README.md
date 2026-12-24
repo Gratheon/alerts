@@ -88,6 +88,7 @@ CREATE TABLE alert_channel_config (
   telegram_chat_id BIGINT NULL,
   time_start VARCHAR(5),  -- e.g., '09:00'
   time_end VARCHAR(5),    -- e.g., '18:00'
+  timezone VARCHAR(64) NULL, -- e.g., 'Europe/Tallinn'
   enabled BOOLEAN DEFAULT TRUE,
   
   UNIQUE KEY (user_id, channel_type),
@@ -99,8 +100,9 @@ CREATE TABLE alert_channel_config (
 **Supported Channel Types**: `SMS`, `EMAIL`, `TELEGRAM`
 
 **Key Fields**:
-- `telegram_chat_id`: Required for reliable Telegram delivery (obtained when user starts bot)
-- `time_start/time_end`: Quiet hours - alerts only sent within this window
+- `telegram_chat_id`: Required for Telegram delivery. Set when the user links a chat, cleared when `telegram_username` changes
+- `time_start/time_end`: Alerts are only sent within this window. It can go past midnight, e.g. 22:00-06:00
+- `timezone`: IANA time zone of the window. `NULL` means the server time zone
 
 #### 3. `alert_rules`
 User-defined rules for automated alerts.
@@ -126,12 +128,16 @@ CREATE TABLE alert_rules (
 ```
 
 **Key Fields**:
-- `condition_type`: Comparison operator (e.g., `>`, `<`, `>=`, `<=`, `==`)
+- `condition_type`: `ABOVE`, `BELOW`, `CHANGE_UP` or `CHANGE_DOWN`
 - `threshold_value`: Metric value threshold that triggers the alert
 - `duration_minutes`: Time window for condition evaluation
-- `apiary_id`: Apply rule to all hives in apiary (if `hive_id` is null)
+- `apiary_id`: Apply rule to all hives in apiary (if `hive_id` is null). If both are null, the rule applies to all hives of the user
 
-#### 4. `alert_delivery_log`
+#### 4. `alert_rule_state`
+Remembers per rule and hive whether the rule has already fired (`active`, `last_triggered_at`),
+so that one incident creates one alert.
+
+#### 5. `alert_delivery_log`
 Per-channel delivery tracking for comprehensive auditing.
 
 ```sql
@@ -225,6 +231,7 @@ type AlertChannel {
   telegram_chat_id: String
   time_start: String
   time_end: String
+  timezone: String
   enabled: Boolean!
 }
 
@@ -282,10 +289,8 @@ twilio: {
 
 ### Telegram Delivery
 - **Implementation**: `src/delivery/telegram.ts`
-- **Integration**: node-telegram-bot-api
-- **Delivery Methods**:
-  1. By username (requires user to `/start` bot first)
-  2. By chat ID (preferred - more reliable)
+- **Integration**: Telegram Bot API over HTTP
+- **Delivery**: by chat ID. The Bot API cannot message a person by `@username`
 - **Returns**: Telegram message ID
 
 **Configuration Required**:
@@ -295,18 +300,26 @@ telegram: {
 }
 ```
 
-**Note**: Users must start the Telegram bot to receive messages. Chat ID is captured on first interaction.
+**Linking a chat** (`src/telegramBot.ts`, `src/models/telegramLink.ts`):
+1. `createTelegramLink` returns `https://t.me/<bot>?start=<token>`. The token works once and expires after 15 minutes; only its hash is stored in `telegram_link_token`
+2. The user opens the link and presses Start
+3. The service receives `/start <token>` through `getUpdates` and saves the chat ID
+
+⚠️ Telegram allows one consumer per bot token. `TELEGRAM_POLLING_ENABLED=true` must be set in exactly one
+environment (it is set in `docker-compose.prod.yml`), so use a separate bot for development. If the bot has a webhook
+or another process polls it, the service logs an error, stops offering links and tries again every minute.
+Sending alerts does not depend on polling.
 
 ## Alert Rules
 
 Alert rules enable automated notifications based on hive metrics.
 
 ### Rule Components
-- **Metric Type**: The sensor/metric to monitor (e.g., temperature, weight, humidity)
-- **Condition**: Comparison operator (`>`, `<`, `>=`, `<=`, `==`)
+- **Metric Type**: `WEIGHT`, `TEMPERATURE`, `HUMIDITY`, `ENTRANCE_ACTIVITY` (net flow), `ENTRANCE_DAILY_LOSS` (bees that left and did not return during the last finished day), `ENTRANCE_SPEED`, `ENTRANCE_DETECTED`, `ENTRANCE_STATIONARY`, `ENTRANCE_INTERACTIONS`
+- **Condition**: `ABOVE`, `BELOW`, `CHANGE_UP`, `CHANGE_DOWN`
 - **Threshold**: Value that triggers the alert
-- **Duration**: Time window for evaluation (in minutes)
-- **Scope**: Specific hive or entire apiary
+- **Duration**: Time window for evaluation (1 minute to 7 days)
+- **Scope**: Specific hive, entire apiary or all hives
 
 ### Example Use Cases
 1. **Temperature Alert**: Notify if hive temperature > 35°C for 60 minutes
@@ -315,9 +328,23 @@ Alert rules enable automated notifications based on hive metrics.
 4. **Apiary-wide**: Monitor all hives in apiary for critical conditions
 
 ### Rule Evaluation
-- **Implementation**: `src/models/alertEvaluator.ts`
-- **Status**: Evaluation logic is placeholder (to be implemented)
-- **Flow**: Rules → Metrics → Evaluate → Create Alert → Multi-Channel Delivery
+`src/scheduler.ts` runs a cycle every `ALERT_EVALUATION_INTERVAL_SECONDS` (60 by default, 0 disables it):
+
+1. Load enabled rules and the active hives of their owners from swarm-api. Hives the user does not own are ignored.
+2. Load recent readings from telemetry-api and check the condition (`src/models/ruleCondition.ts`):
+   - `ABOVE` / `BELOW`: all readings violate the threshold for at least the duration
+   - `CHANGE_UP` / `CHANGE_DOWN`: the latest reading differs from the lowest / highest one within the duration by at least the threshold
+   - `ENTRANCE_DAILY_LOSS` ignores the current day, as foragers are still outside. Days are split at solar midnight, using the apiary longitude (UTC if it has no location)
+   - if the latest reading is older than 3 hours, nothing is concluded and the rule state is kept
+3. When a rule fires, create an alert and deliver it through all enabled channels.
+4. Send postponed and failed deliveries.
+
+A rule fires once per incident and hive. It can fire again after the condition ends and a cooldown
+passes (the rule duration, at least 1 hour), or after the rule is edited.
+
+Alerts outside of the channel time window are delivered when it opens. Failed deliveries are repeated
+after 5, 10 and 20 minutes. Alerts older than 24 hours are not sent. Time windows use
+the time zone of the channel, or the server time zone if the channel has none.
 
 ## Development
 
@@ -386,6 +413,14 @@ Configuration is managed through TypeScript config files:
 Set `ENV_ID` to load environment-specific config:
 - `dev` - Development
 - `prod` - Production
+
+Alert rule evaluation:
+- `SWARM_API_URL` - source of user hives (default `http://swarm-api:8100`)
+- `TELEMETRY_API_URL` - source of metrics (default `http://telemetry-api:8600`)
+- `ALERT_EVALUATION_INTERVAL_SECONDS` - evaluation interval (default `60`)
+
+Telegram chat linking:
+- `TELEGRAM_POLLING_ENABLED` - receive bot messages in this process (default `false`)
 
 ### Required Configuration
 
@@ -464,6 +499,8 @@ flowchart LR
     graphql-router --> alerts("<a href='https://github.com/Gratheon/alerts'>alerts</a>")
     alerts --"read/write alerts"--> postgres[(PostgreSQL)]
     alerts -."check weather at apiary coordinates".-> weather
+    alerts --"fetch user hives"--> swarm-api
+    alerts --"fetch hive metrics"--> telemetry-api
     alerts --"send SMS alerts"--> twilio[Twilio SMS]
     alerts --"send email alerts"--> ses[AWS SES]
     alerts --"send Telegram alerts"--> telegram[Telegram Bot API]
@@ -537,7 +574,7 @@ Add new migrations by creating SQL files in `migrations/` directory with sequent
 ## Future Roadmap
 
 - [ ] Weather alerts reporting for specific apiaries
-- [ ] Rule evaluation engine for automated alerts
+- [x] Rule evaluation engine for automated alerts
 - [ ] Advanced notification scheduling
 - [ ] Alert aggregation and batching
 - [ ] Rich HTML email templates

@@ -59,8 +59,12 @@ export const alertRuleModel = {
     const rows = await storage().query(
       sql`SELECT id, hive_id, apiary_id, metric_type, condition_type, threshold_value, duration_minutes, enabled, created_at, updated_at 
           FROM alert_rules 
-          WHERE id=${rule_id}`
+          WHERE id=${rule_id} AND user_id=${user_id}`
     );
+    if (rows[0]) {
+      // An edited rule is a new condition, it must be able to fire right away
+      await storage().query(sql`DELETE FROM alert_rule_state WHERE rule_id=${rule_id}`);
+    }
     return rows[0];
   },
 

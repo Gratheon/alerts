@@ -104,7 +104,7 @@ describe('Alert Delivery End-to-End', () => {
     console.log('Testing retry mechanism...');
 
     // Get failed deliveries
-    const failedBefore = await alertDeliveryLogModel.getFailedDeliveries(3);
+    const failedBefore = await alertDeliveryLogModel.getDueDeliveries(3);
     console.log(`Found ${failedBefore.length} failed deliveries to retry`);
 
     if (failedBefore.length === 0) {
@@ -119,7 +119,7 @@ describe('Alert Delivery End-to-End', () => {
     await new Promise(resolve => setTimeout(resolve, 2000));
 
     // Check if retry count increased
-    const failedAfter = await alertDeliveryLogModel.getFailedDeliveries(3);
+    const failedAfter = await alertDeliveryLogModel.getDueDeliveries(3);
     console.log(`Failed deliveries after retry: ${failedAfter.length}`);
 
     // Some failures might succeed, so count should decrease or stay same
