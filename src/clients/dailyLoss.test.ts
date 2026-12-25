@@ -52,7 +52,7 @@ describe("fetchMetricPoints for ENTRANCE_DAILY_LOSS", () => {
     });
 
     const now = new Date("2026-06-09T10:00:00Z");
-    expect(await fetchMetricPoints("10", "ENTRANCE_DAILY_LOSS", 60, now, 25)).toEqual([
+    expect(await fetchMetricPoints(3, "10", "ENTRANCE_DAILY_LOSS", 60, now, 25)).toEqual([
       { time: Date.parse("2026-06-09T09:00:00Z"), value: 600 },
     ]);
     expect((postGraphQL as jest.Mock).mock.calls[0][2]).toEqual({
@@ -60,5 +60,15 @@ describe("fetchMetricPoints for ENTRANCE_DAILY_LOSS", () => {
       timeFrom: "2026-06-07T09:00:00.000Z",
       timeTo: "2026-06-09T10:00:00.000Z",
     });
+  });
+});
+
+describe("fetchMetricPoints", () => {
+  it.each(["WEIGHT", "ENTRANCE_ACTIVITY"])("names the user in the request for %s", async (metricType) => {
+    (postGraphQL as jest.Mock).mockReset().mockResolvedValue({ result: { metrics: [] } });
+
+    await fetchMetricPoints(3, "10", metricType, 60);
+
+    expect((postGraphQL as jest.Mock).mock.calls[0][3]).toEqual({ "internal-userid": "3" });
   });
 });

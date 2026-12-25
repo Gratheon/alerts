@@ -56,9 +56,11 @@ const sensorQuery = (field: string) => `
 
 /**
  * Readings of one hive for the last `minutes`, oldest first.
+ * @param userId owner of the hive, telemetry-api refuses hives of other users
  * @param longitude of the apiary, defines when a day ends for daily metrics
  */
 export async function fetchMetricPoints(
+  userId: number,
   hiveId: string,
   metricType: string,
   minutes: number,
@@ -69,18 +71,21 @@ export async function fetchMetricPoints(
   if (!metric) throw new Error(`Unsupported metric type: ${metricType}`);
 
   const url = `${config.telemetryApiUrl}/graphql`;
+  const headers = { "internal-userid": String(userId) };
   const from = now.getTime() - (minutes + (metric.dailyLoss ? DAILY_LOSS_EXTRA_MINUTES : 0)) * 60000;
   const data = metric.sensorField
-    ? await postGraphQL(url, sensorQuery(metric.sensorField), {
-        hiveId,
-        timeRangeMin: minutes,
-        maxPoints: MAX_POINTS,
-      })
-    : await postGraphQL(url, ENTRANCE_QUERY, {
-        hiveId,
-        timeFrom: new Date(from).toISOString(),
-        timeTo: now.toISOString(),
-      });
+    ? await postGraphQL(
+        url,
+        sensorQuery(metric.sensorField),
+        { hiveId, timeRangeMin: minutes, maxPoints: MAX_POINTS },
+        headers
+      )
+    : await postGraphQL(
+        url,
+        ENTRANCE_QUERY,
+        { hiveId, timeFrom: new Date(from).toISOString(), timeTo: now.toISOString() },
+        headers
+      );
 
   const result = data?.result;
   if (result?.message) throw new Error(`telemetry-api: ${result.message}`);

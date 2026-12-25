@@ -35,6 +35,11 @@ describe('Alert rule evaluation', () => {
       let body = '';
       req.on('data', (chunk) => (body += chunk));
       req.on('end', () => {
+        if (req.headers['internal-userid'] !== String(userId)) {
+          res.statusCode = 401;
+          res.end();
+          return;
+        }
         const { query, variables } = JSON.parse(body);
         let data;
         if (query.includes('apiaries')) {

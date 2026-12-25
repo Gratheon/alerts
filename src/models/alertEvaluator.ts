@@ -105,8 +105,8 @@ export const alertEvaluator = {
     for (const [userId, userRules] of rulesByUser) {
       let hives: UserHive[];
       try {
-        // SECURITY: telemetry-api does not check hive ownership and hive_id comes from the user,
-        // so only hives that swarm-api returns for this user may be evaluated
+        // SECURITY: hive_id comes from the user, so only hives
+        // that swarm-api returns for this user may be evaluated
         hives = await fetchUserHives(userId);
       } catch (error: any) {
         logger.error(`Cannot load hives of user ${userId}, skipping their alert rules: ${error.message}`);
@@ -160,6 +160,7 @@ export const alertEvaluator = {
     };
     const now = new Date();
     const points = await fetchMetricPoints(
+      rule.user_id,
       hive.id,
       rule.metric_type,
       lookbackMinutes(condition.durationMinutes),
