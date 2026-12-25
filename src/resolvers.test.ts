@@ -91,6 +91,7 @@ describe("resolvers", () => {
       [{ metricType: "MOOD" }, "Unsupported metric type"],
       [{ metricType: "constructor" }, "Unsupported metric type"],
       [{ conditionType: "EQUALS" }, "Unsupported condition type"],
+      [{ metricType: "ANOMALY", conditionType: "ABOVE" }, "Unsupported condition type for anomalies"],
       [{ durationMinutes: 0 }, "Duration must be between"],
       [{ durationMinutes: 10081 }, "Duration must be between"],
     ])("rejects a rule that could never fire: %j", async (overrides, message) => {

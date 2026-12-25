@@ -12,13 +12,15 @@ export const alertModel = {
 		);
 	},
 
-	createAlert: async function (user_id, { text, hive_id = null, metric_type = null, metric_value = null, alert_rule_id = null }) {
+	/** Returns undefined if the user already has an alert about this anomaly. */
+	createAlert: async function (user_id, { text, hive_id = null, metric_type = null, metric_value = null, alert_rule_id = null, anomaly_id = null }) {
 		const rows = await storage().query(sql`
-			INSERT INTO alerts (user_id, text, hive_id, metric_type, metric_value, alert_rule_id)
-			VALUES (${user_id}, ${text}, ${hive_id}, ${metric_type}, ${metric_value}, ${alert_rule_id})
+			INSERT INTO alerts (user_id, text, hive_id, metric_type, metric_value, alert_rule_id, anomaly_id)
+			VALUES (${user_id}, ${text}, ${hive_id}, ${metric_type}, ${metric_value}, ${alert_rule_id}, ${anomaly_id})
+			ON CONFLICT (user_id, anomaly_id) DO NOTHING
 			RETURNING id
 		`);
-		return rows[0].id;
+		return rows[0]?.id;
 	},
 
 	markAsDelivered: async function (alert_id) {

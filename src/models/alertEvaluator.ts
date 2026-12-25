@@ -9,6 +9,7 @@ import { sendAlertTelegramByChatId } from "../delivery/telegram";
 import { fetchUserHives, type UserHive } from "../clients/hives";
 import { fetchMetricPoints, METRICS } from "../clients/telemetry";
 import { alertRuleStateModel } from "./alertRuleState";
+import { ANOMALY_METRIC, buildAnomalyText, findUnexplainedAnomalies } from "./anomalyRule";
 import { evaluateCondition, lookbackMinutes, type ConditionResult, type RuleCondition } from "./ruleCondition";
 
 interface ChannelDeliveryResult {
@@ -113,9 +114,20 @@ export const alertEvaluator = {
       }
 
       for (const rule of userRules) {
-        for (const hive of hives) {
-          if (rule.hive_id ? rule.hive_id !== hive.id : rule.apiary_id && rule.apiary_id !== hive.apiaryId) continue;
+        const ruleHives = hives.filter((hive) =>
+          rule.hive_id ? rule.hive_id === hive.id : !rule.apiary_id || rule.apiary_id === hive.apiaryId
+        );
 
+        if (rule.metric_type === ANOMALY_METRIC) {
+          try {
+            await this.evaluateAnomalyRule(rule, ruleHives);
+          } catch (error: any) {
+            logger.error(`Failed to evaluate anomaly rule ${rule.id}: ${error.message}`);
+          }
+          continue;
+        }
+
+        for (const hive of ruleHives) {
           try {
             await this.evaluateRuleForHive(rule, hive);
           } catch (error: any) {
@@ -123,6 +135,20 @@ export const alertEvaluator = {
           }
         }
       }
+    }
+  },
+
+  async evaluateAnomalyRule(rule: any, hives: UserHive[]) {
+    for (const anomaly of await findUnexplainedAnomalies(rule.user_id, hives)) {
+      await this.createAndDeliverAlert(
+        rule.user_id,
+        buildAnomalyText(hives.find((hive) => hive.id === anomaly.hiveId), anomaly),
+        anomaly.hiveId,
+        anomaly.metricType,
+        anomaly.changeValue,
+        rule.id,
+        anomaly.id
+      );
     }
   },
 
@@ -180,14 +206,16 @@ export const alertEvaluator = {
       : current >= start && current < end;
   },
 
-  async createAndDeliverAlert(user_id: number, text: string, hive_id: string, metric_type: string, metric_value: number, alert_rule_id: number) {
+  async createAndDeliverAlert(user_id: number, text: string, hive_id: string, metric_type: string, metric_value: number, alert_rule_id: number, anomaly_id: string | null = null) {
     const alertId = await alertModel.createAlert(user_id, {
       text,
       hive_id,
       metric_type,
       metric_value,
-      alert_rule_id
+      alert_rule_id,
+      anomaly_id
     });
+    if (!alertId) return; // the user already knows about this anomaly
 
     // The alert is saved at this point. Delivery problems must not escape,
     // otherwise the rule would fire again and create a duplicate.

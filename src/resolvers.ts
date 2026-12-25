@@ -9,6 +9,7 @@ import { telegramLinkModel } from './models/telegramLink';
 import { getListeningBotUsername } from './telegramBot';
 import { METRICS } from './clients/telemetry';
 import { CONDITION_TYPES, MAX_DURATION_MINUTES } from './models/ruleCondition';
+import { ANOMALY_CONDITION, ANOMALY_METRIC } from './models/anomalyRule';
 
 function badInput(message: string) {
 	return new GraphQLError(message, { extensions: { code: 'BAD_USER_INPUT' } });
@@ -26,6 +27,12 @@ function isTimeZone(name: string): boolean {
 
 // A rule that can never be evaluated must be rejected instead of silently never firing
 function validateRule(rule) {
+	if (rule.metricType === ANOMALY_METRIC) {
+		if (rule.conditionType !== ANOMALY_CONDITION) {
+			throw badInput(`Unsupported condition type for anomalies: ${rule.conditionType}`);
+		}
+		return;
+	}
 	if (!Object.keys(METRICS).includes(rule.metricType)) {
 		throw badInput(`Unsupported metric type: ${rule.metricType}`);
 	}

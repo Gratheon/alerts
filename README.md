@@ -321,6 +321,14 @@ Alert rules enable automated notifications based on hive metrics.
 - **Duration**: Time window for evaluation (1 minute to 7 days)
 - **Scope**: Specific hive, entire apiary or all hives
 
+### Anomaly Rules
+A rule with metric type `ANOMALY` and condition `DETECTED` has no threshold (`thresholdValue` and `durationMinutes` are ignored).
+telemetry-api detects changes that are unusual for the hive, and this service alerts about weight losses of the last 24 hours, unless:
+- the hive log has a weight changing action (structure change, inspection, move, collapse...) within 12 hours
+- the user has already left feedback on the anomaly
+
+One anomaly creates one alert per user (`alerts.anomaly_id`), even if several rules match.
+
 ### Example Use Cases
 1. **Temperature Alert**: Notify if hive temperature > 35°C for 60 minutes
 2. **Weight Drop**: Alert if hive weight decreases > 5kg in 24 hours

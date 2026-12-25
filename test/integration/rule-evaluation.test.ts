@@ -27,6 +27,8 @@ describe('Alert rule evaluation', () => {
   let weights: Record<string, [number, number][]>;
   let entranceRecords: { time: string; beesOut: number; beesIn: number }[];
   let telemetryHiveIds: string[];
+  let anomalies: any[];
+  let hiveLogs: { action: string; createdAt: string }[];
 
   beforeAll(async () => {
     server = http.createServer((req, res) => {
@@ -45,6 +47,11 @@ describe('Alert rule evaluation', () => {
                 ]
               : [],
           };
+        } else if (query.includes('hiveLogs')) {
+          data = { hiveLogs: req.headers['internal-userid'] === String(userId) ? hiveLogs : [] };
+        } else if (query.includes('anomalies')) {
+          const own = req.headers['internal-userid'] === String(userId);
+          data = { result: { anomalies: own ? anomalies.filter((a) => variables.hiveIds.includes(a.hiveId)) : [] } };
         } else if (query.includes('entranceMovement')) {
           data = { result: { metrics: entranceRecords } };
         } else {
@@ -75,6 +82,8 @@ describe('Alert rule evaluation', () => {
     weights = {};
     entranceRecords = [];
     telemetryHiveIds = [];
+    anomalies = [];
+    hiveLogs = [];
     sendEmail.mockReset().mockResolvedValue({ success: true, messageId: 'ses-1' });
     await setEmailChannel('00:00', '24:00');
   });
@@ -232,5 +241,58 @@ describe('Alert rule evaluation', () => {
     await alertRuleModel.update(userId, id, rule({ threshold_value: 45 }));
     await alertEvaluator.evaluateRules();
     expect(await alertModel.getAlerts(userId)).toHaveLength(2);
+  });
+
+  describe('anomaly rules', () => {
+    const anomalyRule = (overrides = {}) =>
+      rule({ hive_id: null, metric_type: 'ANOMALY', condition_type: 'DETECTED', threshold_value: 0, ...overrides });
+    let nextAnomalyId = Date.now();
+    const anomaly = (overrides = {}) => ({
+      id: String(nextAnomalyId++),
+      hiveId: '10',
+      metricType: 'WEIGHT',
+      kind: 'SUDDEN_LOSS',
+      startedAt: minutesAgo(180),
+      changeValue: -2.34,
+      feedback: null,
+      ...overrides,
+    });
+
+    it('sends one alert per anomaly, even if several rules match', async () => {
+      await alertRuleModel.create(userId, anomalyRule());
+      await alertRuleModel.create(userId, anomalyRule({ apiary_id: '1' }));
+      anomalies = [anomaly()];
+
+      await alertEvaluator.evaluateRules();
+      await alertEvaluator.evaluateRules();
+
+      expect(sendEmail).toHaveBeenCalledTimes(1);
+      const alerts = await alertModel.getAlerts(userId);
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0]).toMatchObject({ hive_id: '10', metric_type: 'WEIGHT', delivered: true });
+      expect(alerts[0].text).toContain('Hive #7 (Home): unusual weight loss of 2.3 kg within about 2 hours.');
+
+      anomalies.push(anomaly({ hiveId: '11', kind: 'GRADUAL_LOSS' }));
+      await alertEvaluator.evaluateRules();
+      expect(await alertModel.getAlerts(userId)).toHaveLength(2);
+    });
+
+    it.each([
+      ['explained by an inspection', {}, [{ action: 'INSPECTION', createdAt: minutesAgo(300) }], 0],
+      ['a note does not explain it', {}, [{ action: 'NOTE', createdAt: minutesAgo(180) }], 1],
+      ['the inspection was long ago', {}, [{ action: 'INSPECTION', createdAt: minutesAgo(180 + 13 * 60) }], 1],
+      ['the user left feedback', { feedback: 'MY_WORK' }, [], 0],
+      ['weight gain', { kind: 'GAIN', changeValue: 3 }, [], 0],
+      ['weight came back', { kind: 'TEMPORARY' }, [], 0],
+      ['hive outside of the rule', { hiveId: '20' }, [], 0],
+    ])('%s', async (_, overrides, logs, expected) => {
+      await alertRuleModel.create(userId, anomalyRule({ apiary_id: '1' }));
+      anomalies = [anomaly(overrides)];
+      hiveLogs = logs;
+
+      await alertEvaluator.evaluateRules();
+
+      expect(await alertModel.getAlerts(userId)).toHaveLength(expected);
+    });
   });
 });
